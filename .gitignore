@@ -5,6 +5,7 @@
 !/.gitignore
 !/.zshrc
 !/bin/
+!/MITM
 
 # ── Never track inside bin/ ─────────────────────────────────
 /bin/.claude/
