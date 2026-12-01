@@ -13,8 +13,42 @@ if [[ -z "$CODENAME" ]]; then
 fi
 
 COMPONENTS="main contrib non-free non-free-firmware"
-MIRROR="http://deb.debian.org/debian"
-SECURITY_MIRROR="http://security.debian.org/debian-security"
+
+echo "[?] which mirror to use?"
+echo "  1) official     - https://deb.debian.org (global CDN)"
+echo "  2) famaserver   - https://mirror.famaserver.com (iran, official debian mirror)"
+echo "  3) riken        - https://ftp.riken.jp (japan, official debian mirror)"
+echo "  4) custom       - enter your own url"
+read -rp "[?] choose (1-4) [1]: " choice
+
+case "${choice:-1}" in
+  1)
+    MIRROR="https://deb.debian.org/debian"
+    SECURITY_MIRROR="https://security.debian.org/debian-security"
+    ;;
+  2)
+    # famaserver doesn't mirror debian-security, so use the official one
+    MIRROR="https://mirror.famaserver.com/debian"
+    SECURITY_MIRROR="https://security.debian.org/debian-security"
+    ;;
+  3)
+    MIRROR="https://ftp.riken.jp/Linux/debian/debian"
+    SECURITY_MIRROR="https://ftp.riken.jp/Linux/debian/debian-security"
+    ;;
+  4)
+    read -rp "[?] debian archive url (e.g. https://host/debian): " MIRROR
+    read -rp "[?] debian-security url [https://security.debian.org/debian-security]: " SECURITY_MIRROR
+    SECURITY_MIRROR="${SECURITY_MIRROR:-https://security.debian.org/debian-security}"
+    if [[ -z "$MIRROR" ]]; then
+      echo "[!] no url given."
+      exit 1
+    fi
+    ;;
+  *)
+    echo "[!] invalid choice."
+    exit 1
+    ;;
+esac
 
 if [[ -f /etc/apt/sources.list ]]; then
   cp /etc/apt/sources.list /etc/apt/sources.list.bak
@@ -27,7 +61,7 @@ if [[ -f /etc/apt/sources.list.d/debian.sources ]]; then
   echo "[*] moved sources.list.d/debian.sources to debian.sources.bak"
 fi
 
-echo "[*] writing /etc/apt/sources.list for debian $CODENAME..."
+echo "[*] writing /etc/apt/sources.list for debian $CODENAME using $MIRROR..."
 if [[ "$CODENAME" == "sid" ]]; then
   cat > /etc/apt/sources.list << EOL
 deb $MIRROR sid $COMPONENTS
