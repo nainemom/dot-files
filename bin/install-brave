@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -e
+
+if [ $EUID -ne 0 ]; then
+  echo "Run as root"
+  exit 1
+fi
+
+KEYRING="/usr/share/keyrings/brave-browser-archive-keyring.gpg"
+
+apt install -y curl
+
+echo "Fetching signing key..."
+curl -fsSLo "$KEYRING" "https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg"
+
+echo "Adding repository..."
+rm -f /etc/apt/sources.list.d/brave-browser-release.list
+cat > /etc/apt/sources.list.d/brave-browser-release.sources <<SRC
+Types: deb
+URIs: https://brave-browser-apt-release.s3.brave.com
+Suites: stable
+Components: main
+Architectures: amd64 arm64
+Signed-By: $KEYRING
+SRC
+
+apt update
+apt install -y brave-browser
+
+echo "Done! $(brave-browser --version) installed!"
