@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -e
+
+if [ $EUID -ne 0 ]; then
+  echo "[!] run as root."
+  exit 1
+fi
+
+CODENAME=$(. /etc/os-release && echo "$VERSION_CODENAME")
+if [[ -z "$CODENAME" ]]; then
+  echo "[!] could not detect debian codename."
+  exit 1
+fi
+
+COMPONENTS="main contrib non-free non-free-firmware"
+MIRROR="http://deb.debian.org/debian"
+SECURITY_MIRROR="http://security.debian.org/debian-security"
+
+if [[ -f /etc/apt/sources.list ]]; then
+  cp /etc/apt/sources.list /etc/apt/sources.list.bak
+  echo "[*] backed up old sources.list to /etc/apt/sources.list.bak"
+fi
+
+# avoid duplicate entries from the deb822 default file
+if [[ -f /etc/apt/sources.list.d/debian.sources ]]; then
+  mv /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/debian.sources.bak
+  echo "[*] moved sources.list.d/debian.sources to debian.sources.bak"
+fi
+
+echo "[*] writing /etc/apt/sources.list for debian $CODENAME..."
+if [[ "$CODENAME" == "sid" ]]; then
+  cat > /etc/apt/sources.list << EOL
+deb $MIRROR sid $COMPONENTS
+deb-src $MIRROR sid $COMPONENTS
+EOL
+else
+  cat > /etc/apt/sources.list << EOL
+deb $MIRROR $CODENAME $COMPONENTS
+deb-src $MIRROR $CODENAME $COMPONENTS
+
+deb $SECURITY_MIRROR $CODENAME-security $COMPONENTS
+deb-src $SECURITY_MIRROR $CODENAME-security $COMPONENTS
+
+deb $MIRROR $CODENAME-updates $COMPONENTS
+deb-src $MIRROR $CODENAME-updates $COMPONENTS
+
+deb $MIRROR $CODENAME-backports $COMPONENTS
+deb-src $MIRROR $CODENAME-backports $COMPONENTS
+EOL
+fi
+
+apt update
+echo "[+] debian $CODENAME repositories succesfully set."
