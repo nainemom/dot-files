@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+#
+# temporarily disable all internal pointing devices (touchpad, trackpoint,
+# synaptics mouse), then re-enable them. fixes a click that got stuck down.
+#
+# how: kernel input inhibit (/sys/class/input/inputN/inhibited). the devices
+# are not removed, so libinput quirks (e.g. from touchpad-buttons) and gnome
+# settings stay exactly as they were. external usb/bluetooth mice are skipped.
+#
+# usage: touchpad-reset [seconds]   (default: 2)
+
+SECONDS_OFF="${1:-2}"
+
+if ! [[ "$SECONDS_OFF" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+  echo "[!] usage: $0 [seconds]"
+  exit 1
+fi
+
+# internal = has a mouse handler and is not on usb or a virtual (uhid/bluetooth) bus
+DEVICES=()
+for dev in /sys/class/input/input*; do
+  ls "$dev" 2>/dev/null | grep -q '^mouse[0-9]' || continue
+  [ -f "$dev/inhibited" ] || continue
+  path=$(readlink -f "$dev")
+  [[ "$path" == */virtual/* || "$path" == */usb* ]] && continue
+  # leave devices that were already inhibited by someone else alone
+  [ "$(cat "$dev/inhibited")" = "0" ] || continue
+  DEVICES+=("$dev")
+done
+
+if [ ${#DEVICES[@]} -eq 0 ]; then
+  echo "[!] no internal pointing devices found"
+  exit 1
+fi
+
+sudo -v || exit 1
+
+set_inhibited() {
+  for dev in "${DEVICES[@]}"; do
+    echo "$1" | sudo tee "$dev/inhibited" > /dev/null
+  done
+}
+
+# always re-enable, even on ctrl+c
+trap 'set_inhibited 0' EXIT
+trap 'exit 130' INT TERM
+
+for dev in "${DEVICES[@]}"; do
+  echo "[+] disabling: $(cat "$dev/name")"
+done
+set_inhibited 1
+
+sleep "$SECONDS_OFF"
+
+set_inhibited 0
+trap - EXIT
+echo "[+] done! devices re-enabled."

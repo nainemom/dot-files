@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -e
+
+if [ $EUID -ne 0 ]; then
+  echo "Run as root"
+  exit 1
+fi
+
+case "$(uname -m)" in
+  x86_64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) echo "Unsupported architecture: $(uname -m)"; exit 1 ;;
+esac
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+echo "Fetching latest release info..."
+RELEASE="$(curl -s "https://api.github.com/repos/Figma-Linux/figma-linux/releases/latest")"
+URL="$(echo "$RELEASE" | grep -o "\"browser_download_url\": *\"[^\"]*_linux_${ARCH}\.deb\"" | cut -d'"' -f4)"
+VERSION="$(echo "$RELEASE" | grep -o '"tag_name": *"[^"]*"' | cut -d'"' -f4)"
+
+if [ -z "$URL" ]; then
+  echo "Could not find a .deb for $ARCH"
+  exit 1
+fi
+
+# README asks for libgconf-2-4 on Debian; it was dropped after bookworm, so
+# install it only when the distro still ships it.
+echo "Installing dependencies..."
+apt update
+if apt-cache show libgconf-2-4 >/dev/null 2>&1; then
+  apt install -y libgconf-2-4
+else
+  echo "libgconf-2-4 not available on this release, skipping (not needed by the .deb)"
+fi
+
+echo "Fetching package..."
+curl -#Lo $TMP/figma-linux.deb "$URL"
+
+apt install -y $TMP/figma-linux.deb
+
+echo "Done! Figma $VERSION installed!"

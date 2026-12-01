@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -e
+
+if [ $EUID -eq 0 ]; then
+  echo "Run as your normal user"
+  exit 1
+fi
+
+echo "Running official installer..."
+curl -fsSL https://ollama.com/install.sh | sh
+
+echo "Done! Ollama installed!"
+
+

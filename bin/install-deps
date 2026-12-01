@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -e
+
+if [ $EUID -ne 0 ]; then
+  echo "[!] run as root."
+  exit 1
+fi
+
+REAL_USER="${SUDO_USER:-$USER}"
+
+apt install -y apt-transport-https ca-certificates curl wget gnupg git jq make gettext rsync systemd-coredump
+
+
+# multimedia codecs
+apt install -y \
+  ffmpeg libavcodec-extra \
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
+  gstreamer1.0-libav gstreamer1.0-vaapi gstreamer1.0-tools gstreamer1.0-pipewire \
+  x264 x265 lame flac vorbis-tools opus-tools faad faac wavpack mpg123 sox \
+  libheif1 heif-gdk-pixbuf libheif-plugin-libde265 libheif-plugin-x265 \
+  webp-pixbuf-loader libjxl-gdk-pixbuf libavif-gdk-pixbuf \
+  libdvdnav4 libdvdread8t64 libbluray2 libaacs0 libbdplus0
+
+# encrypted dvd support (libdvdcss is built from source by libdvd-pkg)
+echo "libdvd-pkg libdvd-pkg/first-install note" | debconf-set-selections
+echo "libdvd-pkg libdvd-pkg/post-invoke_hook-install boolean true" | debconf-set-selections
+DEBIAN_FRONTEND=noninteractive apt install -y libdvd-pkg
+DEBIAN_FRONTEND=noninteractive dpkg-reconfigure libdvd-pkg

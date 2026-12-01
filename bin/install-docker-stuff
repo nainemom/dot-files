@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -e
+
+if [ $EUID -ne 0 ]; then
+  echo "Run as root"
+  exit 1
+fi
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+latest_tag() {
+  curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$1/releases/latest" | sed 's#.*/tag/##'
+}
+
+verify() {
+  grep -E "[[:space:]]\*?$1\$" "$TMP/$2" | awk '{print $1"  '"$TMP/$1"'"}' | sha256sum -c --quiet -
+}
+
+# k9s
+echo "Fetching latest k9s release info..."
+K9S_VERSION="$(latest_tag derailed/k9s)"
+K9S_FILE="k9s_Linux_amd64.tar.gz"
+
+echo "Fetching k9s $K9S_VERSION..."
+curl -#Lo $TMP/$K9S_FILE "https://github.com/derailed/k9s/releases/download/$K9S_VERSION/$K9S_FILE"
+curl -sLo $TMP/k9s.sums "https://github.com/derailed/k9s/releases/download/$K9S_VERSION/checksums.sha256"
+verify $K9S_FILE k9s.sums
+
+tar -xzf $TMP/$K9S_FILE -C $TMP k9s
+install -o root -g root -m 0755 $TMP/k9s /usr/local/bin/k9s
+
+# lazydocker
+echo "Fetching latest lazydocker release info..."
+LD_VERSION="$(latest_tag jesseduffield/lazydocker)"
+LD_FILE="lazydocker_${LD_VERSION#v}_Linux_x86_64.tar.gz"
+
+echo "Fetching lazydocker $LD_VERSION..."
+curl -#Lo $TMP/$LD_FILE "https://github.com/jesseduffield/lazydocker/releases/download/$LD_VERSION/$LD_FILE"
+curl -sLo $TMP/lazydocker.sums "https://github.com/jesseduffield/lazydocker/releases/download/$LD_VERSION/checksums.txt"
+verify $LD_FILE lazydocker.sums
+
+tar -xzf $TMP/$LD_FILE -C $TMP lazydocker
+install -o root -g root -m 0755 $TMP/lazydocker /usr/local/bin/lazydocker
+
+# oxker
+echo "Fetching latest oxker release info..."
+RELEASE="$(curl -s "https://api.github.com/repos/mrjackwills/oxker/releases/latest")"
+OX_VERSION="$(echo "$RELEASE" | jq -r '.tag_name')"
+OX_FILE="oxker_linux_x86_64.tar.gz"
+OX_SHA="$(echo "$RELEASE" | jq -r --arg f "$OX_FILE" '.assets[] | select(.name==$f) | .digest' | sed 's/^sha256://')"
+
+echo "Fetching oxker $OX_VERSION..."
+curl -#Lo $TMP/$OX_FILE "https://github.com/mrjackwills/oxker/releases/download/$OX_VERSION/$OX_FILE"
+echo "$OX_SHA  $OX_FILE" > $TMP/oxker.sums
+verify $OX_FILE oxker.sums
+
+tar -xzf $TMP/$OX_FILE -C $TMP oxker
+install -o root -g root -m 0755 $TMP/oxker /usr/local/bin/oxker
+
+# freelens
+echo "Fetching latest freelens release info..."
+curl -s -o $TMP/freelens.json "https://api.github.com/repos/freelensapp/freelens/releases/latest"
+FL_VERSION="$(jq -r '.tag_name' $TMP/freelens.json)"
+FL_FILE="Freelens-${FL_VERSION#v}-linux-amd64.deb"
+FL_SHA="$(jq -r --arg f "$FL_FILE" '.assets[] | select(.name==$f) | .digest' $TMP/freelens.json | sed 's/^sha256://')"
+
+echo "Fetching freelens $FL_VERSION..."
+curl -#Lo $TMP/$FL_FILE "https://github.com/freelensapp/freelens/releases/download/$FL_VERSION/$FL_FILE"
+echo "$FL_SHA  $FL_FILE" > $TMP/freelens.sums
+verify $FL_FILE freelens.sums
+
+apt install -y $TMP/$FL_FILE
+
+echo "Done! k9s $K9S_VERSION, lazydocker $LD_VERSION, oxker $OX_VERSION and freelens $FL_VERSION installed!"

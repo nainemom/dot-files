@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+set -e
+
+sudo modprobe tun
+
+if [[ ! -e /dev/net/tun ]] ; then
+  sudo mkdir -p /dev/net
+  sudo mknod /dev/net/tun c 10 200
+  sudo chmod 666 /dev/net/tun
+fi
+
+if [[ -z $(command -v sing-box) ]] ; then
+  echo "[x] sing-box is not installed"
+  exit 1
+fi
+
+HOST="$1"
+PORT="$2"
+
+if [[ -z "$HOST" || -z "$PORT" ]]; then
+  echo "Usage: sockstun <host> <port>"
+  exit 1
+fi
+
+# Get default network interface dynamically
+INTERFACE=$(ip route | grep default | awk '{print $5;}' | head -1)
+if [[ -z "$INTERFACE" ]]; then
+  echo "[x] Failed to detect default network interface"
+  exit 1
+fi
+
+
+TMP_CONFIG=$(mktemp /tmp/singbox-XXXX.json)
+trap "rm -f \"$TMP_CONFIG\"" EXIT
+
+SOCKS_PROCESS_RAW="$(sudo lsof -nP -iTCP:2080 -sTCP:LISTEN -F | grep '^c' | cut -c2- | head -n1)"
+if [ -n "$SOCKS_PROCESS_RAW" ]; then
+  SOCKS_PROCESS="[\"$SOCKS_PROCESS_RAW\"]"
+else
+  SOCKS_PROCESS="[]"
+fi
+
+echo $SOCKS_PROCESS
+echo $INTERFACE
+
+cat > "$TMP_CONFIG" <<EOF
+{
+  "log": { "level": "warn" },
+
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "interface_name": "tun0",
+      "address": "172.18.0.1/30",
+      "mtu": 1500,
+      "auto_route": true,
+      "strict_route": false,
+      "stack": "gvisor"
+    }
+  ],
+
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct-out",
+      "bind_interface": "$INTERFACE"
+    },
+    {
+      "type": "socks",
+      "tag": "socks-out",
+      "server": "$HOST",
+      "server_port": $PORT,
+      "bind_interface": "$INTERFACE"
+    }
+  ],
+
+  "route": {
+    "rules": [
+      {
+        "process_name": $SOCKS_PROCESS,
+        "outbound": "direct-out"
+      },
+      {
+        "ip_cidr": ["127.0.0.1/32"],
+        "outbound": "direct-out"
+      },
+      {
+        "ip_cidr": ["172.18.0.1/32"],
+        "outbound": "direct-out"
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "direct-out"
+      }
+    ],
+    "final": "socks-out"
+  }
+}
+EOF
+
+      # {
+      #   "process_name": $SOCKS_PROCESS,
+      #   "outbound": "direct-out"
+      # },
+
+      # {
+      #   "process_name": [
+      #     "nekobox_core",
+      #     "xray",
+      #     "sing-box",
+      #     "hiddify"
+      #   ],
+      #   "outbound": "direct-out"
+      # },
+sudo pkill sing-box-sockstun 2>/dev/null || true
+
+exec -a sing-box-sockstun sudo sing-box run -c "$TMP_CONFIG"

@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Installs Docker in *rootless* mode for a regular user.
+# The daemon runs as that user, so container "root" == that user on the host,
+# and files created in bind mounts are owned by the user, not by root.
+set -e
+
+if [ $EUID -ne 0 ]; then
+  echo "[!] run as root."
+  exit 1
+fi
+
+REAL_USER="${_USER:-${SUDO_USER:-$USER}}"
+
+if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
+  echo "[!] rootless docker needs a regular user. run with sudo or set _USER=<user>."
+  exit 1
+fi
+
+if [[ ! -f /etc/debian_version ]]; then
+  echo "[!] this script only supports debian."
+  exit 1
+fi
+
+REAL_UID=$(id -u "$REAL_USER")
+REAL_HOME=$(getent passwd "$REAL_USER" | cut -d: -f6)
+RUNTIME_DIR="/run/user/$REAL_UID"
+
+# run a command as the real user, with a working `systemctl --user`
+as_user() {
+  runuser -u "$REAL_USER" -- env \
+    HOME="$REAL_HOME" \
+    XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNTIME_DIR/bus" \
+    PATH="/usr/bin:/usr/sbin:/bin:/sbin:/usr/local/bin" \
+    "$@"
+}
+
+echo "[*] removing conflicting packages..."
+for pkg in docker.io docker-doc docker-compose podman-docker containerd runc; do
+  apt remove -y $pkg 2>/dev/null || true
+done
+
+echo "[*] installing prerequisites..."
+apt update
+apt install -y ca-certificates curl jq uidmap dbus-user-session slirp4netns
+
+echo "[*] adding docker apt repository..."
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+CODENAME=$(. /etc/os-release && echo "$VERSION_CODENAME")
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $CODENAME stable" \
+  > /etc/apt/sources.list.d/docker.list
+
+echo "[*] installing docker..."
+apt update
+apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras
+echo "[+] docker installed."
+
+if [[ -z $(command -v docker-compose) ]] ; then
+  cat > /usr/local/bin/docker-compose <<'EOF'
+#!/usr/bin/env bash
+exec docker compose "$@"
+EOF
+  chmod +x /usr/local/bin/docker-compose
+  echo "[+] docker-compose shim installed."
+fi
+
+# --- disable the rootful (system-wide) daemon -------------------------------
+echo "[*] disabling rootful docker daemon..."
+systemctl disable --now docker.service docker.socket 2>/dev/null || true
+systemctl disable --now containerd.service 2>/dev/null || true
+rm -f /var/run/docker.sock
+
+# being in the `docker` group == root access; not needed in rootless mode
+if id -nG "$REAL_USER" | tr ' ' '\n' | grep -qx docker; then
+  gpasswd -d "$REAL_USER" docker
+  echo "[+] $REAL_USER removed from docker group."
+fi
+
+# --- subordinate uid/gid ranges (used for non-root users inside containers) --
+for f in /etc/subuid /etc/subgid; do
+  touch "$f"
+  if ! grep -q "^$REAL_USER:" "$f"; then
+    echo "$REAL_USER:100000:65536" >> "$f"
+    echo "[+] added $REAL_USER range to $f"
+  fi
+done
+
+# allow binding ports >= 80 without root (so 80/443 can be published)
+echo "net.ipv4.ip_unprivileged_port_start=80" > /etc/sysctl.d/99-docker-rootless.conf
+sysctl -q --system
+
+# keep the user's systemd instance alive without a login session (autostart on boot)
+loginctl enable-linger "$REAL_USER"
+for _ in $(seq 1 20); do
+  [ -S "$RUNTIME_DIR/bus" ] && break
+  sleep 0.5
+done
+if [ ! -S "$RUNTIME_DIR/bus" ]; then
+  echo "[!] user systemd session for $REAL_USER is not running ($RUNTIME_DIR/bus missing)."
+  exit 1
+fi
+
+# --- rootless daemon config --------------------------------------------------
+# Data lives in ~/.local/share/docker (already on /home).
+# Keep Docker networks off 172.16.0.0/12 so they don't clash with VPN tunnels.
+USER_DOCKER_CONF_DIR="$REAL_HOME/.config/docker"
+USER_DAEMON_JSON="$USER_DOCKER_CONF_DIR/daemon.json"
+DOCKER_NET_CONF='{"bip":"10.199.0.1/24","default-address-pools":[{"base":"10.200.0.0/16","size":24}]}'
+as_user mkdir -p "$USER_DOCKER_CONF_DIR"
+if [ -s "$USER_DAEMON_JSON" ]; then
+  jq --argjson n "$DOCKER_NET_CONF" '. + $n' "$USER_DAEMON_JSON" > "$USER_DAEMON_JSON.new"
+  mv "$USER_DAEMON_JSON.new" "$USER_DAEMON_JSON"
+else
+  echo "$DOCKER_NET_CONF" > "$USER_DAEMON_JSON"
+fi
+chown "$REAL_USER:" "$USER_DAEMON_JSON"
+
+# --- install & start rootless daemon (systemd --user unit) ------------------
+echo "[*] setting up rootless docker for $REAL_USER..."
+as_user dockerd-rootless-setuptool.sh install --force
+as_user systemctl --user enable docker
+as_user systemctl --user restart docker
+
+# point the docker CLI (any shell) at the rootless daemon
+as_user docker context use rootless
+
+# tools that ignore docker contexts (oxker, some SDKs) only read DOCKER_HOST.
+ZSHRC="$REAL_HOME/.zshrc"
+DOCKER_HOST_LINE='export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock'
+as_user touch "$ZSHRC"
+if ! grep -qxF "$DOCKER_HOST_LINE" "$ZSHRC"; then
+  echo "$DOCKER_HOST_LINE" >> "$ZSHRC"
+  echo "[+] DOCKER_HOST added to $ZSHRC."
+fi
+echo "[+] rootless docker enabled and started."
+
+as_user docker --version
+as_user docker compose version
+as_user docker info --format '{{.SecurityOptions}}' | grep -q rootless \
+  && echo "[+] verified: daemon is running rootless."
+
+cat <<EOF
+
+[i] notes:
+    - docker now runs as $REAL_USER (systemctl --user status docker).
+    - data is in $REAL_HOME/.local/share/docker. old rootful data in
+      /home/docker-data (images/volumes) is NOT migrated; delete it when done:
+        sudo rm -rf /home/docker-data
+    - existing root-owned files from before can be fixed with:
+        sudo chown -R $REAL_USER: <dir>
+    - containers running as root write files owned by $REAL_USER.
+      do NOT use '--user \$(id -u)' / 'user: 1000' anymore: in rootless mode that
+      maps to a subuid (~100999), not to you. leave the container user as root.
+    - log out/in once so the docker group removal takes effect.
+EOF
+
+read -rp "[?] reboot now? (y/N): " reboot
+if [ "$reboot" = "y" ]; then
+  systemctl reboot
+fi
+
+
+# sudo apt install golang-docker-credential-helpers

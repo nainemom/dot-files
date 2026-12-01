@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+
+GAMES_DIR="$HOME/Games"
+KEEP_USERS=("steamuser" "Public")
+
+pack() {
+  NAME="$1"
+  DEST="${2:-.}"
+
+  if [ -z "$NAME" ]; then
+    echo "[!] usage: $0 pack <name> [dest]"
+    exit 1
+  fi
+
+  NAME="${NAME%/}"
+  SRC="$GAMES_DIR/$NAME"
+
+  if [ ! -d "$SRC" ]; then
+    echo "[!] game not found: $SRC"
+    exit 1
+  fi
+
+  if [ -d "$DEST" ]; then
+    OUT="${DEST%/}/$NAME.tar"
+  else
+    OUT="$DEST"
+  fi
+
+  EXCLUDES=(
+    "--exclude=$NAME/lutris.json"
+    "--exclude=$NAME/config_info"
+  )
+
+  USERS_DIR="$SRC/drive_c/users"
+
+  if [ -d "$USERS_DIR" ]; then
+    for USER_DIR in "$USERS_DIR"/*; do
+      [ -d "$USER_DIR" ] || continue
+
+      USER_NAME="$(basename "$USER_DIR")"
+      KEEP=0
+
+      for KEPT in "${KEEP_USERS[@]}"; do
+        if [ "$USER_NAME" = "$KEPT" ]; then
+          KEEP=1
+          break
+        fi
+      done
+
+      if [ "$KEEP" -eq 0 ]; then
+        echo "[+] excluding user: $USER_NAME"
+        EXCLUDES+=("--exclude=$NAME/drive_c/users/$USER_NAME")
+      fi
+    done
+  fi
+
+  echo "[+] packing $SRC -> $OUT"
+
+  tar -cvf "$OUT" -C "$GAMES_DIR" "${EXCLUDES[@]}" "$NAME"
+
+  echo "[+] done! $OUT"
+}
+
+unpack() {
+  ARCHIVE="$1"
+
+  if [ -z "$ARCHIVE" ]; then
+    echo "[!] usage: $0 unpack <archive.tar>"
+    exit 1
+  fi
+
+  if [ ! -f "$ARCHIVE" ]; then
+    echo "[!] archive not found: $ARCHIVE"
+    exit 1
+  fi
+
+  NAME="$(basename "$ARCHIVE" .tar)"
+  TARGET="$GAMES_DIR/$NAME"
+
+  mkdir -p "$GAMES_DIR"
+
+  if [ -e "$TARGET" ]; then
+    echo "[!] $TARGET already exists, files will be overwritten"
+    read -r -p "[?] continue? [y/N] " ANSWER
+
+    if [ "$ANSWER" != "y" ] && [ "$ANSWER" != "Y" ]; then
+      echo "[!] aborted"
+      exit 1
+    fi
+  fi
+
+  echo "[+] unpacking $ARCHIVE -> $GAMES_DIR"
+
+  tar -xvf "$ARCHIVE" -C "$GAMES_DIR"
+
+  echo "[+] done! $TARGET"
+}
+
+case "$1" in
+  pack)
+    pack "$2" "$3"
+    ;;
+  unpack)
+    unpack "$2"
+    ;;
+  *)
+    echo "[!] usage: $0 <pack <name> [dest] | unpack <archive.tar>>"
+    exit 1
+    ;;
+esac

@@ -1,0 +1,23 @@
+# Allowlist ("gitinclude") style: ignore everything in $HOME,
+# then explicitly re-include only what should be tracked.
+/*
+
+!/.gitignore
+!/.zshrc
+!/bin/
+
+# ── Never track inside bin/ ─────────────────────────────────
+/bin/.claude/
+/bin/ss/
+/bin/*.key
+/bin/*.crt
+/bin/*.pem
+/bin/*.local
+/bin/*.local.*
+/bin/*.crdownload
+/bin/*.sha256
+/bin/a
+# third-party binaries
+/bin/kubectl
+/bin/rar
+/bin/unrar
