@@ -24,6 +24,12 @@ setopt PROMPT_SUBST
 zstyle ':omz:plugins:nvm' lazy yes       # load nvm on first node/npm/nvm use
 zstyle ':omz:plugins:nvm' autoload yes   # switch Node version on cd into .nvmrc folders
 
+# Install antidote on first run
+if [[ ! -f ~/.antidote/antidote.zsh ]]; then
+  git clone --depth=1 https://github.com/mattmc3/antidote.git ~/.antidote
+  rm -f ~/.zsh_plugins.zsh   # force a rebuild below
+fi
+
 # Rebuilds ~/.zsh_plugins.zsh from this list whenever this file changes
 if [[ ! ~/.zsh_plugins.zsh -nt ~/.zshrc ]]; then
   source ~/.antidote/antidote.zsh
